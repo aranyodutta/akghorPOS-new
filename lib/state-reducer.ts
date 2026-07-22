@@ -25,6 +25,7 @@ function emptyDisplay(stationId: string, dayId: string, now: number): DisplaySta
     items: [],
     subtotalCents: 0,
     totalCents: 0,
+    zelleFeeCents: 0,
     orderId: null,
     orderNumber: null,
     paymentMethod: null,
@@ -78,6 +79,9 @@ export function reduceState(source: AppState, action: StateAction, now = Date.no
     }
     case "UPSERT_PRODUCT": {
       const next = { ...action.payload, priceCents: Math.max(0, Math.round(action.payload.priceCents)) };
+      if (next.ticketColor !== "none" && !state.ticketTypes.some((ticket) => ticket.id === next.ticketColor)) {
+        throw new StateActionError("Choose an available ticket type.", "TICKET_TYPE_NOT_FOUND", 404);
+      }
       const index = state.products.findIndex((item) => item.id === next.id);
       if (index >= 0) state.products[index] = next;
       else state.products.push(next);
@@ -98,12 +102,52 @@ export function reduceState(source: AppState, action: StateAction, now = Date.no
       product.active = false;
       break;
     }
+    case "DELETE_PRODUCT": {
+      const product = requireProduct(state, action.payload.productId);
+      state.products = state.products.filter((item) => item.id !== product.id);
+      state.inventory = state.inventory.filter((row) => row.productId !== product.id);
+      for (const display of Object.values(state.displays)) {
+        if (display.stage !== "cart") continue;
+        display.items = display.items.filter((item) => item.productId !== product.id);
+        display.subtotalCents = display.items.reduce((sum, item) => sum + item.priceCents * item.quantity, 0);
+        display.totalCents = display.subtotalCents;
+        display.updatedAt = now;
+        if (!display.items.length) Object.assign(display, emptyDisplay(display.stationId, display.dayId, now));
+      }
+      break;
+    }
+    case "UPSERT_TICKET_TYPE": {
+      const ticket = {
+        ...action.payload,
+        id: action.payload.id.trim().toLowerCase(),
+        name: action.payload.name.trim(),
+        color: /^#[0-9a-f]{6}$/i.test(action.payload.color) ? action.payload.color : "#6b7280",
+      };
+      if (!ticket.id || ticket.id === "none" || !ticket.name) throw new StateActionError("Ticket name is required.", "INVALID_TICKET_TYPE");
+      const index = state.ticketTypes.findIndex((item) => item.id === ticket.id);
+      if (index >= 0) state.ticketTypes[index] = ticket;
+      else state.ticketTypes.push(ticket);
+      state.ticketTypes.sort((a, b) => a.sortOrder - b.sortOrder);
+      break;
+    }
+    case "DELETE_TICKET_TYPE": {
+      if (action.payload.ticketTypeId === "none") throw new StateActionError("No ticket cannot be deleted.", "INVALID_TICKET_TYPE");
+      if (!state.ticketTypes.some((item) => item.id === action.payload.ticketTypeId)) throw new StateActionError("Ticket type not found.", "TICKET_TYPE_NOT_FOUND", 404);
+      state.ticketTypes = state.ticketTypes.filter((item) => item.id !== action.payload.ticketTypeId);
+      for (const product of state.products) if (product.ticketColor === action.payload.ticketTypeId) product.ticketColor = "none";
+      break;
+    }
     case "UPSERT_STATION": {
-      const index = state.stations.findIndex((station) => station.id === action.payload.id);
-      if (index >= 0) state.stations[index] = action.payload;
-      else state.stations.push(action.payload);
-      state.counters.byStation[action.payload.id] ??= 0;
-      state.displays[action.payload.id] ??= emptyDisplay(action.payload.id, state.event.activeDayId, now);
+      const station = {
+        ...action.payload,
+        registerScale: Math.max(80, Math.min(125, Math.round(action.payload.registerScale || 100))),
+        displayScale: Math.max(80, Math.min(125, Math.round(action.payload.displayScale || 100))),
+      };
+      const index = state.stations.findIndex((candidate) => candidate.id === station.id);
+      if (index >= 0) state.stations[index] = station;
+      else state.stations.push(station);
+      state.counters.byStation[station.id] ??= 0;
+      state.displays[station.id] ??= emptyDisplay(station.id, state.event.activeDayId, now);
       break;
     }
     case "UPSERT_ZELLE_ACCOUNT": {
@@ -111,6 +155,32 @@ export function reduceState(source: AppState, action: StateAction, now = Date.no
       if (index >= 0) state.zelleAccounts[index] = action.payload;
       else state.zelleAccounts.push(action.payload);
       state.zelleAccounts.sort((a, b) => a.sortOrder - b.sortOrder);
+      if (!state.zelleAccounts.some((account) => account.id === state.zelleSettings.currentAccountId && account.active)) {
+        state.zelleSettings.currentAccountId = state.zelleAccounts.find((account) => account.active)?.id || "";
+      }
+      break;
+    }
+    case "SWITCH_ZELLE_ACCOUNT": {
+      const account = state.zelleAccounts.find((candidate) => candidate.id === action.payload.accountId && candidate.active);
+      if (!account) throw new StateActionError("That Zelle account is unavailable.", "ZELLE_ACCOUNT_NOT_FOUND", 404);
+      if (account.id === state.zelleSettings.currentAccountId) return { state: source, result: {} };
+      state.zelleSettings.switchLog.unshift({
+        id: `zelle-switch-${crypto.randomUUID()}`,
+        fromAccountId: state.zelleSettings.currentAccountId || null,
+        toAccountId: account.id,
+        createdAt: now,
+      });
+      state.zelleSettings.switchLog = state.zelleSettings.switchLog.slice(0, 250);
+      state.zelleSettings.currentAccountId = account.id;
+      break;
+    }
+    case "SAVE_ZELLE_FEE": {
+      state.zelleSettings.processingFeeEnabled = Boolean(action.payload.enabled);
+      state.zelleSettings.processingFeeCents = Math.max(0, Math.min(2000, Math.round(action.payload.amountCents)));
+      break;
+    }
+    case "CLEAR_ZELLE_SWITCH_LOG": {
+      state.zelleSettings.switchLog = [];
       break;
     }
     case "SET_INVENTORY": {
@@ -146,6 +216,7 @@ export function reduceState(source: AppState, action: StateAction, now = Date.no
         items,
         subtotalCents,
         totalCents: subtotalCents,
+        zelleFeeCents: 0,
         orderId: null,
         orderNumber: null,
         paymentMethod: null,
@@ -194,6 +265,16 @@ export function reduceState(source: AppState, action: StateAction, now = Date.no
       state.counters.byStation[station.id] = (state.counters.byStation[station.id] ?? 0) + 1;
       const subtotalCents = items.reduce((sum, item) => sum + item.priceCents * item.quantity, 0);
       const paymentStatus: PaymentStatus = action.payload.paymentMethod === "Cash" ? "received" : "waiting";
+      const zelleAccount = action.payload.paymentMethod === "Zelle"
+        ? state.zelleAccounts.find((account) => account.id === state.zelleSettings.currentAccountId && account.active)
+        : undefined;
+      if (action.payload.paymentMethod === "Zelle" && !zelleAccount) {
+        throw new StateActionError("Select an active Zelle account before accepting Zelle.", "ZELLE_ACCOUNT_NOT_FOUND", 409);
+      }
+      const zelleFeeCents = action.payload.paymentMethod === "Zelle" && state.zelleSettings.processingFeeEnabled
+        ? state.zelleSettings.processingFeeCents
+        : 0;
+      const totalCents = subtotalCents + zelleFeeCents;
       const order: Order = {
         id: orderId,
         clientRequestId: action.payload.clientRequestId,
@@ -204,7 +285,9 @@ export function reduceState(source: AppState, action: StateAction, now = Date.no
         stationOrderNumber: state.counters.byStation[station.id],
         items,
         subtotalCents,
-        totalCents: subtotalCents,
+        totalCents,
+        zelleFeeCents,
+        zelleAccountId: zelleAccount?.id || null,
         paymentMethod: action.payload.paymentMethod,
         paymentStatus,
         status: "open" as const,
@@ -218,7 +301,8 @@ export function reduceState(source: AppState, action: StateAction, now = Date.no
         stage: "payment",
         items,
         subtotalCents,
-        totalCents: subtotalCents,
+        totalCents,
+        zelleFeeCents,
         orderId,
         orderNumber: order.orderNumber,
         paymentMethod: order.paymentMethod,

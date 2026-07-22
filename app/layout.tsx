@@ -2,11 +2,11 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "LLPOS · AK Ghor",
+  title: "SMPOS · AK Ghor",
   description: "A fast, offline-ready festival stall point of sale system.",
-  applicationName: "LLPOS",
+  applicationName: "SMPOS",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "LLPOS" },
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "SMPOS" },
 };
 
 export const viewport: Viewport = {

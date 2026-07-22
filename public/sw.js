@@ -1,4 +1,4 @@
-const CACHE = "llpos-shell-v1";
+const CACHE = "smpos-shell-v2";
 const SHELL = ["/", "/display?station=POS1", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {

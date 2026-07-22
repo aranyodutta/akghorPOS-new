@@ -1,6 +1,6 @@
-# LLPOS
+# SMPOS
 
-LLPOS is a responsive, installable point-of-sale system for the AK Ghor annual festival stall. It replaces the original single-file prototype with a maintainable application that can be placed directly in Git.
+SMPOS is a responsive, installable point-of-sale system for the AK Ghor annual festival stall. It replaces the original single-file prototype with a maintainable application that can be placed directly in Git.
 
 This first full build covers the POS, customer displays, menu management, event days, inventory, orders, analytics, manual Zelle reconciliation, offline order queuing, and annual setup. Automatic bank-text/Zelle matching is intentionally reserved for a later phase.
 

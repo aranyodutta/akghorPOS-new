@@ -13,9 +13,9 @@ test("production build contains the POS route and metadata", async () => {
     readFile(new URL("dist/server/index.js", root), "utf8"),
     readFile(new URL(posAsset, assetsUrl), "utf8"),
   ]);
-  assert.match(server, /LLPOS · AK Ghor/);
+  assert.match(server, /SMPOS · AK Ghor/);
   assert.match(server, /manifest\.webmanifest/);
-  assert.match(pos, /Opening LLPOS/);
+  assert.match(pos, /Opening SMPOS/);
   assert.match(pos, /Customer display/);
 });
 
@@ -27,7 +27,9 @@ test("production build contains the station-aware customer display", async () =>
   const display = await readFile(new URL(displayAsset, assetsUrl), "utf8");
   assert.match(display, /Connecting display/);
   assert.match(display, /Payment received/);
-  assert.match(display, /checking your Zelle/);
+  assert.match(display, /confirm the exact total/);
+  assert.match(display, /Zelle processing fee/);
+  assert.match(display, /Scan to pay/);
 });
 
 test("includes the durable state schema and offline worker", async () => {
@@ -37,6 +39,6 @@ test("includes the durable state schema and offline worker", async () => {
     readFile(new URL(".openai/hosting.json", root), "utf8"),
   ]);
   assert.match(schema, /llpos_state/);
-  assert.match(worker, /llpos-shell-v1/);
+  assert.match(worker, /smpos-shell-v2/);
   assert.equal(JSON.parse(hosting).d1, "DB");
 });

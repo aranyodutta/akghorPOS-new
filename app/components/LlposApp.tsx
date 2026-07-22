@@ -17,12 +17,15 @@ import {
   MonitorUp,
   MoreHorizontal,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Search,
   Settings2,
   ShoppingBag,
   SlidersHorizontal,
+  Ticket,
   Trash2,
   TriangleAlert,
   Upload,
@@ -71,12 +74,16 @@ function StatusPill({ status }: { status: PaymentStatus }) {
   return <span className={`status-pill status-${status}`}><span />{PAYMENT_LABELS[status]}</span>;
 }
 
+function Switch({ checked, onChange, label }: { checked: boolean; onChange: (checked: boolean) => void; label: string }) {
+  return <button type="button" className="switch" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}><span /></button>;
+}
+
 function EmptyState({ icon: Icon = ShoppingBag, title, body }: { icon?: typeof ShoppingBag; title: string; body: string }) {
   return <div className="empty-state"><Icon size={30} /><h3>{title}</h3><p>{body}</p></div>;
 }
 
 function SkeletonApp() {
-  return <main className="loading-shell"><div className="loading-mark">AK</div><div><strong>Opening LLPOS</strong><span>Preparing the registers…</span></div></main>;
+  return <main className="loading-shell"><div className="loading-mark">AK</div><div><strong>Opening SMPOS</strong><span>Preparing the registers…</span></div></main>;
 }
 
 function Toast({ message, kind, onClose }: { message: string; kind: "good" | "bad"; onClose: () => void }) {
@@ -96,10 +103,20 @@ function ProductVisual({ product }: { product: Product }) {
   return <div className="product-monogram" style={{ "--accent": product.accent } as CSSProperties}><span>{product.code.slice(0, 3)}</span></div>;
 }
 
-function PaymentButtons({ station, busy, onPay }: { station: Station; busy: boolean; onPay: (method: PaymentMethod) => void }) {
+function TicketSummary({ rows, state }: { rows: Array<{ product: Product; quantity: number }>; state: AppState }) {
+  const tickets = [...state.ticketTypes].sort((a, b) => a.sortOrder - b.sortOrder);
+  const counts = Object.fromEntries(tickets.map(({ id }) => [id, rows.filter((row) => row.product.ticketColor === id).reduce((sum, row) => sum + row.quantity, 0)])) as Record<string, number>;
+  const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  return <section className={`ticket-summary ${total ? "has-tickets" : "no-tickets"}`} aria-label="Tickets to hand out">
+    <div className="ticket-summary-title"><Ticket size={21} /><span><strong>Tickets to hand out</strong><small>{total ? `${total} total ticket${total === 1 ? "" : "s"}` : "This order does not need tickets"}</small></span></div>
+    {total ? <div className="ticket-count-grid">{tickets.map(({ id, name, color }) => <div className={`ticket-count ${counts[id] ? "active" : "zero"}`} style={{ background: color }} key={id}><strong>{counts[id]}</strong><span>{name}</span></div>)}</div> : <strong className="no-ticket-message">NO TICKETS</strong>}
+  </section>;
+}
+
+function PaymentButtons({ station, busy, onPay, zelleFeeCents, subtotalCents }: { station: Station; busy: boolean; onPay: (method: PaymentMethod) => void; zelleFeeCents: number; subtotalCents: number }) {
   return <div className="payment-buttons">
     {station.acceptsCash && <button className="pay-button pay-cash" disabled={busy} onClick={() => onPay("Cash")}><span className="pay-icon"><CircleDollarSign size={22} /></span><span><strong>Cash</strong><small>Complete sale</small></span></button>}
-    {station.acceptsZelle && <button className="pay-button pay-zelle" disabled={busy} onClick={() => onPay("Zelle")}><span className="pay-icon"><Zap size={22} /></span><span><strong>Zelle</strong><small>Track payment</small></span></button>}
+    {station.acceptsZelle && <button className="pay-button pay-zelle" disabled={busy} onClick={() => onPay("Zelle")}><span className="pay-icon"><Zap size={22} /></span><span><strong>Zelle {formatMoney(subtotalCents + zelleFeeCents)}</strong><small>{zelleFeeCents ? `Includes ${formatMoney(zelleFeeCents)} fee` : "Track payment"}</small></span></button>}
   </div>;
 }
 
@@ -224,13 +241,15 @@ function SellView({ state, station, dayId, mutate, queueOrder, notify }: {
           <span className="product-card-copy"><span className="product-code">{product.code}</span><strong>{product.name}</strong><span className="product-price">{formatMoney(product.priceCents)}</span></span>
           {quantity > 0 && <span className="cart-quantity">{quantity}</span>}
           {stock?.track && <span className={`stock-chip ${low || soldOut ? "stock-low" : ""}`}>{soldOut ? "Sold out" : `${stock.current} left`}</span>}
+          {product.ticketColor !== "none" && <span className="product-ticket-badge" style={{ background: state.ticketTypes.find((ticket) => ticket.id === product.ticketColor)?.color || "#6b7280" }}><Ticket size={11} /> {state.ticketTypes.find((ticket) => ticket.id === product.ticketColor)?.name || product.ticketColor}</span>}
         </button>;
       })}</div> : <EmptyState icon={Search} title="No menu items found" body="Try another search or category." />}
     </section>
 
     <aside className="checkout-column">
       <section className="cart-panel panel">
-        <div className="section-heading"><div><span className="eyebrow">Current sale</span><h2>Order <span>{count || ""}</span></h2></div>{cartRows.length > 0 && !completed && <button className="text-button danger" onClick={() => setCart({})}>Clear</button>}</div>
+        <div className="section-heading"><div><span className="eyebrow">Current sale</span><h2>Order <span>{count || ""}</span></h2></div>{cartRows.length > 0 && !completed && <button className="text-button danger" onClick={() => void clear()}>Clear</button>}</div>
+        {cartRows.length > 0 && <TicketSummary rows={cartRows} state={state} />}
         {completed ? <div className={`sale-complete ${completed.method === "Zelle" ? "is-zelle" : ""}`}>
           <span className="complete-icon">{completed.queued ? <WifiOff /> : completed.method === "Zelle" ? <Zap /> : <Check />}</span>
           <h3>{completed.queued ? "Saved offline" : completed.method === "Zelle" ? "Zelle order saved" : "Payment complete"}</h3>
@@ -243,7 +262,7 @@ function SellView({ state, station, dayId, mutate, queueOrder, notify }: {
             <strong className="line-total">{formatMoney(product.priceCents * quantity)}</strong>
           </div>)}</div>
           <div className="cart-total"><span>Total</span><strong>{formatMoney(total)}</strong></div>
-          <PaymentButtons station={station} busy={busy} onPay={pay} />
+          <PaymentButtons station={station} busy={busy} onPay={pay} subtotalCents={total} zelleFeeCents={state.zelleSettings.processingFeeEnabled ? state.zelleSettings.processingFeeCents : 0} />
           <p className="checkout-note">Stock is rechecked when the order saves, protecting the final item across registers.</p>
         </> : <EmptyState icon={ShoppingBag} title="Ready for an order" body="Tap menu items to add them here." />}
       </section>
@@ -367,15 +386,55 @@ function AnalyticsView({ state, dayId }: { state: AppState; dayId: string }) {
 function ZelleView({ state, mutate, notify }: { state: AppState; mutate: Mutate; notify: (message: string, kind?: "good" | "bad") => void }) {
   const zelleOrders = state.orders.filter((order) => order.paymentMethod === "Zelle" && order.status !== "void");
   const pending = zelleOrders.filter((order) => order.paymentStatus !== "received");
+  const activeAccounts = state.zelleAccounts.filter((account) => account.active).sort((a, b) => a.sortOrder - b.sortOrder);
+  const currentAccount = activeAccounts.find((account) => account.id === state.zelleSettings.currentAccountId);
+  const [feeEnabled, setFeeEnabled] = useState(state.zelleSettings.processingFeeEnabled);
+  const [feeAmount, setFeeAmount] = useState((state.zelleSettings.processingFeeCents / 100).toFixed(2));
+  const accountById = (id: string | null | undefined) => state.zelleAccounts.find((account) => account.id === id);
   const setStatus = async (order: Order, paymentStatus: PaymentStatus) => {
     try { await mutate({ type: "UPDATE_PAYMENT_STATUS", payload: { orderId: order.id, paymentStatus } }); notify(`Order #${order.orderNumber} marked ${PAYMENT_LABELS[paymentStatus].toLowerCase()}.`); }
     catch (caught) { notify(caught instanceof Error ? caught.message : "Unable to update payment.", "bad"); }
   };
+  const switchAccount = async (account: ZelleAccount) => {
+    try { await mutate({ type: "SWITCH_ZELLE_ACCOUNT", payload: { accountId: account.id } }); notify(`Zelle switched to ${account.code}.`); }
+    catch (caught) { notify(caught instanceof Error ? caught.message : "Unable to switch account.", "bad"); }
+  };
+  const saveFee = async (event: FormEvent) => {
+    event.preventDefault();
+    const amountCents = Math.max(0, Math.min(2000, Math.round(Number(feeAmount || 0) * 100)));
+    try { await mutate({ type: "SAVE_ZELLE_FEE", payload: { enabled: feeEnabled, amountCents } }); setFeeAmount((amountCents / 100).toFixed(2)); notify("Zelle processing fee saved."); }
+    catch (caught) { notify(caught instanceof Error ? caught.message : "Unable to save the fee.", "bad"); }
+  };
+  const accountTotals = activeAccounts.map((account) => {
+    const orders = zelleOrders.filter((order) => order.zelleAccountId === account.id);
+    return { account, count: orders.length, total: orders.reduce((sum, order) => sum + order.totalCents, 0) };
+  });
 
   return <div className="page-stack">
-    <div className="page-title-row"><div><span className="eyebrow">Manual workflow</span><h1>Zelle Control</h1><p>Review and reconcile payments now. Automatic phone matching comes in a later phase.</p></div></div>
-    <div className="metric-grid zelle-metrics"><article className="metric-card warning"><Zap /><span>Awaiting review</span><strong>{pending.length}</strong><small>{formatMoney(pending.reduce((sum, order) => sum + order.totalCents, 0))}</small></article><article className="metric-card"><Check /><span>Confirmed</span><strong>{zelleOrders.filter((order) => order.paymentStatus === "received").length}</strong><small>{formatMoney(zelleOrders.filter((order) => order.paymentStatus === "received").reduce((sum, order) => sum + order.totalCents, 0))}</small></article><article className="metric-card"><Users /><span>Active accounts</span><strong>{state.zelleAccounts.filter((account) => account.active).length}</strong><small>Managed in Settings</small></article></div>
-    <section className="zelle-queue panel"><div className="section-heading"><div><span className="eyebrow">Newest first</span><h2>Payment queue</h2></div></div>{zelleOrders.length ? <div className="zelle-card-list">{zelleOrders.map((order) => <article className="zelle-order-card" key={order.id}><div className="zelle-order-number"><span>ORDER</span><strong>#{order.orderNumber}</strong><small>{order.stationId} · {formatTime(order.createdAt)}</small></div><div className="zelle-order-detail"><strong>{formatMoney(order.totalCents)}</strong><span>{order.items.reduce((sum, item) => sum + item.quantity, 0)} items · {minutesSince(order.createdAt)} min ago</span></div><StatusPill status={order.paymentStatus} /><div className="zelle-actions"><button className="status-action received" onClick={() => void setStatus(order, "received")}><Check size={15} /> Received</button><button className="status-action review" onClick={() => void setStatus(order, "review")}><Search size={15} /> Review</button><button className="status-action missing" onClick={() => void setStatus(order, "missing")}><X size={15} /> Missing</button><button className="icon-button" title="Reset to waiting" onClick={() => void setStatus(order, "waiting")}><RefreshCw size={16} /></button></div></article>)}</div> : <EmptyState icon={Zap} title="No Zelle orders yet" body="Zelle sales from enabled registers will appear here." />}</section>
+    <div className="page-title-row"><div><span className="eyebrow">Payment operations</span><h1>Zelle Control</h1><p>Choose the receiving account, control the fee, and reconcile incoming payments.</p></div></div>
+    <section className="zelle-operations-grid">
+      <article className="zelle-control-card panel current-account-card">
+        <div className="section-heading"><div><span className="eyebrow">Receiving now</span><h2>Current account</h2></div><Zap size={20} /></div>
+        <div className="current-account-display"><span>{currentAccount?.code || "—"}</span><div><strong>{currentAccount?.label || "No active account"}</strong><small>{currentAccount?.bank || "Choose an account below"}</small></div></div>
+        <div className="account-switch-grid">{activeAccounts.map((account) => <button className={account.id === currentAccount?.id ? "active" : ""} disabled={account.id === currentAccount?.id} onClick={() => void switchAccount(account)} key={account.id}><strong>{account.code}</strong><span>{account.id === currentAccount?.id ? "Current" : "Switch"}</span></button>)}</div>
+      </article>
+      <form className="zelle-control-card panel fee-control-card" onSubmit={(event) => void saveFee(event)}>
+        <div className="section-heading"><div><span className="eyebrow">Checkout rule</span><h2>Processing fee</h2></div><Switch checked={feeEnabled} label="Enable Zelle processing fee" onChange={setFeeEnabled} /></div>
+        <p>When enabled, this amount is automatically added only to Zelle orders.</p>
+        <label className={feeEnabled ? "" : "disabled"}><span>Fee amount</span><span className="money-field"><b>$</b><input aria-label="Zelle fee amount" type="number" min="0" max="20" step="0.01" disabled={!feeEnabled} value={feeAmount} onChange={(event) => setFeeAmount(event.target.value)} /></span></label>
+        <button className="primary-button" type="submit">Save fee settings</button>
+      </form>
+      <article className="zelle-control-card panel switch-log-card">
+        <div className="section-heading"><div><span className="eyebrow">Audit trail</span><h2>Account switch log</h2></div>{state.zelleSettings.switchLog.length > 0 && <button className="text-button danger" onClick={() => void mutate({ type: "CLEAR_ZELLE_SWITCH_LOG" })}>Clear</button>}</div>
+        {state.zelleSettings.switchLog.length ? <div className="switch-log-list">{state.zelleSettings.switchLog.slice(0, 8).map((entry) => <div className="switch-log-row" key={entry.id}><span>{formatTime(entry.createdAt)}</span><strong>{accountById(entry.fromAccountId)?.code || "—"} <b>→</b> {accountById(entry.toAccountId)?.code || "—"}</strong></div>)}</div> : <p className="switch-log-empty">No account switches recorded yet.</p>}
+      </article>
+    </section>
+    <div className="account-total-grid">{accountTotals.map(({ account, count, total }) => <article className={account.id === currentAccount?.id ? "active" : ""} key={account.id}><span>{account.code}</span><strong>{formatMoney(total)}</strong><small>{count} order{count === 1 ? "" : "s"}</small></article>)}</div>
+    <div className="metric-grid zelle-metrics"><article className="metric-card warning"><Zap /><span>Awaiting review</span><strong>{pending.length}</strong><small>{formatMoney(pending.reduce((sum, order) => sum + order.totalCents, 0))}</small></article><article className="metric-card"><Check /><span>Confirmed</span><strong>{zelleOrders.filter((order) => order.paymentStatus === "received").length}</strong><small>{formatMoney(zelleOrders.filter((order) => order.paymentStatus === "received").reduce((sum, order) => sum + order.totalCents, 0))}</small></article><article className="metric-card"><Users /><span>Active accounts</span><strong>{activeAccounts.length}</strong><small>Managed in Manage → Zelle & QR</small></article></div>
+    <section className="zelle-queue panel"><div className="section-heading"><div><span className="eyebrow">Newest first</span><h2>Payment queue</h2></div></div>{zelleOrders.length ? <div className="zelle-card-list">{zelleOrders.map((order) => {
+      const account = accountById(order.zelleAccountId);
+      return <article className="zelle-order-card" key={order.id}><div className="zelle-order-number"><span>ORDER</span><strong>#{order.orderNumber}</strong><small>{order.stationId} · {formatTime(order.createdAt)}</small></div><div className="zelle-order-detail"><strong>{formatMoney(order.totalCents)}</strong><span>{order.items.reduce((sum, item) => sum + item.quantity, 0)} items · {minutesSince(order.createdAt)} min ago</span><small>{account ? `Sent to ${account.code}` : "Account not recorded"}{order.zelleFeeCents ? ` · ${formatMoney(order.zelleFeeCents)} fee` : ""}</small></div><StatusPill status={order.paymentStatus} /><div className="zelle-actions"><button className="status-action received" onClick={() => void setStatus(order, "received")}><Check size={15} /> Received</button><button className="status-action review" onClick={() => void setStatus(order, "review")}><Search size={15} /> Review</button><button className="status-action missing" onClick={() => void setStatus(order, "missing")}><X size={15} /> Missing</button><button className="icon-button" title="Reset to waiting" onClick={() => void setStatus(order, "waiting")}><RefreshCw size={16} /></button></div></article>;
+    })}</div> : <EmptyState icon={Zap} title="No Zelle orders yet" body="Zelle sales from enabled registers will appear here." />}</section>
   </div>;
 }
 
@@ -390,7 +449,33 @@ function EventSettings({ state, mutate, notify }: { state: AppState; mutate: Mut
     await mutate({ type: "UPSERT_DAY", payload: { id, label, shortLabel: label.slice(0, 3), active: true, sortOrder: state.days.length * 10 + 10 } });
     setNewDay(""); notify(`${label} added.`);
   };
-  return <div className="settings-stack"><form className="settings-card panel" onSubmit={(event) => void save(event)}><div className="settings-card-heading"><div><span className="eyebrow">Annual setup</span><h2>Event & brand</h2><p>Update these details each year without touching the code.</p></div><button className="primary-button" type="submit">Save changes</button></div><div className="form-grid"><label><span>Event name</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label><label><span>Year</span><input type="number" value={draft.year} onChange={(event) => setDraft({ ...draft, year: Number(event.target.value) })} /></label><label><span>Display brand</span><input value={draft.brandName} onChange={(event) => setDraft({ ...draft, brandName: event.target.value })} /></label><label><span>Display tagline</span><input value={draft.tagline} onChange={(event) => setDraft({ ...draft, tagline: event.target.value })} /></label><label><span>Brand color</span><span className="color-field"><input type="color" value={draft.primaryColor} onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value })} /><input value={draft.primaryColor} onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value })} /></span></label><label className="wide"><span>Idle display video or image URL</span><input placeholder="/media/stall-loop.mp4 or https://…" value={draft.displayMediaUrl} onChange={(event) => setDraft({ ...draft, displayMediaUrl: event.target.value })} /><small>For best offline reliability, add media under public/media and use a /media/… path.</small></label></div></form><section className="settings-card panel"><div className="settings-card-heading"><div><span className="eyebrow">Schedule</span><h2>Selling days</h2><p>Friday is included, and you can add any future day here.</p></div></div><div className="day-settings">{state.days.map((day) => <div className="day-setting" key={day.id}><div className="day-icon">{day.shortLabel}</div><div><strong>{day.label}</strong><span>{day.id}</span></div><label className="switch"><input type="checkbox" checked={day.active} onChange={() => void saveDay({ ...day, active: !day.active })} /><span /></label></div>)}<div className="add-inline"><input placeholder="Add another day" value={newDay} onChange={(event) => setNewDay(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addDay(); } }} /><button className="secondary-button" onClick={() => void addDay()}><Plus size={16} /> Add day</button></div></div></section></div>;
+  return <div className="settings-stack"><form className="settings-card panel" onSubmit={(event) => void save(event)}><div className="settings-card-heading"><div><span className="eyebrow">Annual setup</span><h2>Event & brand</h2><p>Update these details each year without touching the code.</p></div><button className="primary-button" type="submit">Save changes</button></div><div className="form-grid"><label><span>Event name</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label><label><span>Year</span><input type="number" value={draft.year} onChange={(event) => setDraft({ ...draft, year: Number(event.target.value) })} /></label><label><span>Display brand</span><input value={draft.brandName} onChange={(event) => setDraft({ ...draft, brandName: event.target.value })} /></label><label><span>Display tagline</span><input value={draft.tagline} onChange={(event) => setDraft({ ...draft, tagline: event.target.value })} /></label><label><span>Brand color</span><span className="color-field"><input type="color" value={draft.primaryColor} onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value })} /><input value={draft.primaryColor} onChange={(event) => setDraft({ ...draft, primaryColor: event.target.value })} /></span></label><label className="wide"><span>AK Ghor logo URL</span><input value={draft.logoUrl} onChange={(event) => setDraft({ ...draft, logoUrl: event.target.value })} /></label><label className="wide"><span>Idle display video or image URL</span><input placeholder="/media/stall-loop.mp4 or https://…" value={draft.displayMediaUrl} onChange={(event) => setDraft({ ...draft, displayMediaUrl: event.target.value })} /><small>For best offline reliability, add media under public/media and use a /media/… path.</small></label></div></form><section className="settings-card panel"><div className="settings-card-heading"><div><span className="eyebrow">Schedule</span><h2>Selling days</h2><p>Friday is included, and you can add any future day here.</p></div></div><div className="day-settings">{state.days.map((day) => <div className="day-setting" key={day.id}><div className="day-icon">{day.shortLabel}</div><div><strong>{day.label}</strong><span>{day.id}</span></div><Switch checked={day.active} label={`${day.label} active`} onChange={(active) => void saveDay({ ...day, active })} /></div>)}<div className="add-inline"><input placeholder="Add another day" value={newDay} onChange={(event) => setNewDay(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addDay(); } }} /><button className="secondary-button" onClick={() => void addDay()}><Plus size={16} /> Add day</button></div></div></section></div>;
+}
+
+function TicketSettings({ state, mutate, notify }: { state: AppState; mutate: Mutate; notify: (message: string, kind?: "good" | "bad") => void }) {
+  const blank = () => ({ id: `ticket-${crypto.randomUUID()}`, name: "", color: "#6b7280", sortOrder: state.ticketTypes.length * 10 + 10 });
+  const [selectedId, setSelectedId] = useState(state.ticketTypes[0]?.id || "");
+  const selected = state.ticketTypes.find((ticket) => ticket.id === selectedId);
+  const [draft, setDraft] = useState(selected || blank());
+  const choose = (ticket: (typeof state.ticketTypes)[number]) => { setSelectedId(ticket.id); setDraft(ticket); };
+  const add = () => { const next = blank(); setSelectedId(""); setDraft(next); };
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!draft.name.trim()) return notify("Enter a ticket name.", "bad");
+    const id = selectedId || slugify(draft.name) || draft.id;
+    await mutate({ type: "UPSERT_TICKET_TYPE", payload: { ...draft, id } });
+    setSelectedId(id);
+    notify(`${draft.name} ticket saved.`);
+  };
+  const remove = async () => {
+    if (!selected || !window.confirm(`Permanently delete the ${selected.name} ticket type? Products using it will change to No ticket. Previous orders will be kept.`)) return;
+    await mutate({ type: "DELETE_TICKET_TYPE", payload: { ticketTypeId: selected.id } });
+    const remaining = state.ticketTypes.filter((ticket) => ticket.id !== selected.id);
+    setSelectedId(remaining[0]?.id || "");
+    setDraft(remaining[0] || blank());
+    notify(`${selected.name} ticket deleted.`);
+  };
+  return <div className="manage-split ticket-manager"><section className="manage-list panel"><div className="settings-card-heading"><div><span className="eyebrow">Cashier handoff</span><h2>Ticket types</h2></div><button className="primary-button small" onClick={add}><Plus size={16} /> New</button></div><div className="ticket-type-list">{[...state.ticketTypes].sort((a, b) => a.sortOrder - b.sortOrder).map((ticket) => <button className={selectedId === ticket.id ? "selected" : ""} key={ticket.id} onClick={() => choose(ticket)}><i style={{ background: ticket.color }} /><span><strong>{ticket.name}</strong><small>{state.products.filter((product) => product.ticketColor === ticket.id).length} assigned products</small></span></button>)}</div></section><form className="settings-card panel ticket-editor" onSubmit={(event) => void save(event)}><div className="settings-card-heading"><div><span className="eyebrow">{selected ? "Edit ticket" : "New ticket"}</span><h2>{draft.name || "Untitled ticket"}</h2><p>Ticket changes immediately update the cashier handoff panel and product choices.</p></div><div className="button-row">{selected && <button type="button" className="danger-button" onClick={() => void remove()}><Trash2 size={15} /> Delete ticket</button>}<button className="primary-button" type="submit">Save ticket</button></div></div><div className="ticket-preview" style={{ background: draft.color }}><Ticket size={27} /><strong>{draft.name || "Ticket preview"}</strong></div><div className="form-grid"><label><span>Ticket name</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Example: Orange" /></label><label><span>Ticket color</span><span className="color-field"><input type="color" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /><input value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.target.value })} /></span></label></div><div className="ticket-manager-note"><strong>No ticket</strong><span>Products that do not need a physical ticket can always use the built-in “No ticket” choice.</span></div></form></div>;
 }
 
 function ProductsSettings({ state, mutate, notify }: { state: AppState; mutate: Mutate; notify: (message: string, kind?: "good" | "bad") => void }) {
@@ -402,7 +487,28 @@ function ProductsSettings({ state, mutate, notify }: { state: AppState; mutate: 
   const save = async (event: FormEvent) => { event.preventDefault(); if (!draft.name.trim() || !draft.code.trim()) return notify("Item name and code are required.", "bad"); await mutate({ type: "UPSERT_PRODUCT", payload: { ...draft, code: draft.code.trim().toUpperCase(), name: draft.name.trim() } }); setSelectedId(draft.id); notify(`${draft.name} saved.`); };
   const newProduct = () => { const next = blank(); setSelectedId(""); setDraft(next); };
   const archive = async () => { if (!draft.id || !window.confirm(`Remove ${draft.name} from the active menu? Previous orders will be kept.`)) return; await mutate({ type: "ARCHIVE_PRODUCT", payload: { productId: draft.id } }); notify(`${draft.name} removed from the active menu.`); };
-  return <div className="manage-split"><section className="manage-list panel"><div className="settings-card-heading"><div><span className="eyebrow">Menu</span><h2>Products</h2></div><button className="primary-button small" onClick={newProduct}><Plus size={16} /> New</button></div><div className="product-manage-list">{[...state.products].sort((a, b) => a.sortOrder - b.sortOrder).map((product) => <button className={selectedId === product.id ? "selected" : ""} key={product.id} onClick={() => chooseProduct(product)}><span className="manage-swatch" style={{ background: product.accent }} /><span><strong>{product.name}</strong><small>{product.code} · {formatMoney(product.priceCents)}</small></span>{!product.active && <Archive size={15} />}</button>)}</div></section><form className="settings-card panel product-editor" onSubmit={(event) => void save(event)}><div className="settings-card-heading"><div><span className="eyebrow">{selected ? "Edit item" : "New item"}</span><h2>{draft.name || "Untitled item"}</h2></div><div className="button-row">{selected && <button type="button" className="icon-button danger" onClick={() => void archive()} title="Archive product"><Trash2 size={17} /></button>}<button className="primary-button" type="submit">Save item</button></div></div><div className="form-grid"><label><span>Item name</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label><label><span>Short code</span><input maxLength={6} value={draft.code} onChange={(event) => setDraft({ ...draft, code: event.target.value })} /></label><label><span>Price</span><span className="money-field"><b>$</b><input type="number" min="0" step="0.01" value={(draft.priceCents / 100).toString()} onChange={(event) => setDraft({ ...draft, priceCents: Math.round(Number(event.target.value) * 100) })} /></span></label><label><span>Category</span><input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label><label><span>Ticket color</span><select value={draft.ticketColor} onChange={(event) => setDraft({ ...draft, ticketColor: event.target.value as Product["ticketColor"] })}><option value="none">No ticket</option><option value="purple">Purple</option><option value="red">Red</option><option value="green">Green</option><option value="blue">Blue</option></select></label><label><span>Card color</span><span className="color-field"><input type="color" value={draft.accent} onChange={(event) => setDraft({ ...draft, accent: event.target.value })} /><input value={draft.accent} onChange={(event) => setDraft({ ...draft, accent: event.target.value })} /></span></label><label className="wide"><span>Item image URL (optional)</span><input value={draft.imageUrl} onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value })} /></label></div><fieldset className="check-fieldset"><legend>Available days</legend>{state.days.map((day) => <label key={day.id}><input type="checkbox" checked={draft.dayIds.includes(day.id)} onChange={() => setDraft({ ...draft, dayIds: draft.dayIds.includes(day.id) ? draft.dayIds.filter((id) => id !== day.id) : [...draft.dayIds, day.id] })} /><span>{day.label}</span></label>)}</fieldset><div className="toggle-grid"><label><span><strong>Active on menu</strong><small>Turn off without losing history</small></span><span className="switch"><input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /><span /></span></label><label><span><strong>Track inventory</strong><small>Warn and block when sold out</small></span><span className="switch"><input type="checkbox" checked={draft.trackInventory} onChange={(event) => setDraft({ ...draft, trackInventory: event.target.checked })} /><span /></span></label></div></form></div>;
+  const deleteProduct = async () => { if (!selected || !window.confirm(`Permanently delete ${selected.name}? Inventory setup will also be removed. Previous completed orders will still be kept. This cannot be undone.`)) return; await mutate({ type: "DELETE_PRODUCT", payload: { productId: selected.id } }); const remaining = state.products.filter((product) => product.id !== selected.id); setSelectedId(remaining[0]?.id || ""); setDraft(remaining[0] || blank()); notify(`${selected.name} permanently deleted.`); };
+  const ticket = state.ticketTypes.find((item) => item.id === draft.ticketColor);
+  return <div className="manage-split">
+    <section className="manage-list panel">
+      <div className="settings-card-heading"><div><span className="eyebrow">Menu</span><h2>Products</h2></div><button className="primary-button small" onClick={newProduct}><Plus size={16} /> New</button></div>
+      <div className="product-manage-list">{[...state.products].sort((a, b) => a.sortOrder - b.sortOrder).map((product) => <button className={selectedId === product.id ? "selected" : ""} key={product.id} onClick={() => chooseProduct(product)}><span className="manage-swatch" style={{ background: product.accent }} /><span><strong>{product.name}</strong><small>{product.code} · {formatMoney(product.priceCents)}</small></span>{!product.active && <Archive size={15} />}</button>)}</div>
+    </section>
+    <form className="settings-card panel product-editor" onSubmit={(event) => void save(event)}>
+      <div className="settings-card-heading"><div><span className="eyebrow">{selected ? "Edit item" : "New item"}</span><h2>{draft.name || "Untitled item"}</h2></div><div className="button-row product-actions">{selected && <button type="button" className="secondary-button" onClick={() => void archive()}><Archive size={15} /> Archive</button>}{selected && <button type="button" className="danger-button" onClick={() => void deleteProduct()}><Trash2 size={15} /> Delete permanently</button>}<button className="primary-button" type="submit">Save item</button></div></div>
+      <div className="form-grid">
+        <label><span>Item name</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+        <label><span>Short code</span><input maxLength={6} value={draft.code} onChange={(event) => setDraft({ ...draft, code: event.target.value })} /></label>
+        <label><span>Price</span><span className="money-field"><b>$</b><input type="number" min="0" step="0.01" value={(draft.priceCents / 100).toString()} onChange={(event) => setDraft({ ...draft, priceCents: Math.round(Number(event.target.value) * 100) })} /></span></label>
+        <label><span>Category</span><input value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} /></label>
+        <label className="ticket-setting-field"><span>Ticket type</span><span className="ticket-select-row"><i className="ticket-dot" style={{ background: draft.ticketColor === "none" ? "#ded8d4" : ticket?.color || "#6b7280" }} /><select value={draft.ticketColor} onChange={(event) => setDraft({ ...draft, ticketColor: event.target.value })}><option value="none">No ticket</option>{[...state.ticketTypes].sort((a, b) => a.sortOrder - b.sortOrder).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></span><small>Add or recolor choices in Manage → Ticket Types.</small></label>
+        <label><span>Card color</span><span className="color-field"><input type="color" value={draft.accent} onChange={(event) => setDraft({ ...draft, accent: event.target.value })} /><input value={draft.accent} onChange={(event) => setDraft({ ...draft, accent: event.target.value })} /></span></label>
+        <label className="wide"><span>Item image URL (optional)</span><input value={draft.imageUrl} onChange={(event) => setDraft({ ...draft, imageUrl: event.target.value })} /></label>
+      </div>
+      <fieldset className="check-fieldset"><legend>Available days</legend>{state.days.map((day) => <label key={day.id}><input type="checkbox" checked={draft.dayIds.includes(day.id)} onChange={() => setDraft({ ...draft, dayIds: draft.dayIds.includes(day.id) ? draft.dayIds.filter((id) => id !== day.id) : [...draft.dayIds, day.id] })} /><span>{day.label}</span></label>)}</fieldset>
+      <div className="toggle-grid"><div className="toggle-card"><span><strong>Active on menu</strong><small>Turn off without losing history</small></span><Switch checked={draft.active} label="Active on menu" onChange={(active) => setDraft({ ...draft, active })} /></div><div className="toggle-card"><span><strong>Track inventory</strong><small>Warn and block when sold out</small></span><Switch checked={draft.trackInventory} label="Track inventory" onChange={(trackInventory) => setDraft({ ...draft, trackInventory })} /></div></div>
+    </form>
+  </div>;
 }
 
 function StationEditor({ station, mutate, notify }: { station: Station; mutate: Mutate; notify: (message: string, kind?: "good" | "bad") => void }) {
@@ -413,11 +519,22 @@ function StationEditor({ station, mutate, notify }: { station: Station; mutate: 
     await mutate({ type: "UPSERT_STATION", payload: draft });
     notify(`${draft.id} settings saved.`);
   };
-  return <form className="station-setting" onSubmit={(event) => void save(event)}><div className="station-badge">{draft.id.replace("POS", "")}</div><div className="station-setting-main"><label><span>Register name</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label><div className="station-toggles"><label><input type="checkbox" checked={draft.acceptsCash} onChange={(event) => setDraft({ ...draft, acceptsCash: event.target.checked })} /> Cash</label><label><input type="checkbox" checked={draft.acceptsZelle} onChange={(event) => setDraft({ ...draft, acceptsZelle: event.target.checked })} /> Zelle</label><label><input type="checkbox" checked={draft.displayEnabled} onChange={(event) => setDraft({ ...draft, displayEnabled: event.target.checked })} /> Customer display</label><label><input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /> Active</label></div></div><div className="station-actions"><button className="primary-button small" type="submit">Save</button><a className="secondary-button" href={`/display?station=${draft.id}`} target="_blank" rel="noreferrer"><MonitorUp size={16} /> Open display <ExternalLink size={13} /></a></div></form>;
+  return <form className="station-setting" onSubmit={(event) => void save(event)}>
+    <div className="station-badge">{draft.id.replace("POS", "")}</div>
+    <div className="station-setting-main">
+      <label><span>Register name</span><input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+      <div className="station-toggles"><label><input type="checkbox" checked={draft.acceptsCash} onChange={(event) => setDraft({ ...draft, acceptsCash: event.target.checked })} /> Cash</label><label><input type="checkbox" checked={draft.acceptsZelle} onChange={(event) => setDraft({ ...draft, acceptsZelle: event.target.checked })} /> Zelle</label><label><input type="checkbox" checked={draft.displayEnabled} onChange={(event) => setDraft({ ...draft, displayEnabled: event.target.checked })} /> Customer display</label><label><input type="checkbox" checked={draft.active} onChange={(event) => setDraft({ ...draft, active: event.target.checked })} /> Active</label></div>
+      <div className="station-scale-controls">
+        <label><span>Cashier interface size</span><select value={draft.registerScale} onChange={(event) => setDraft({ ...draft, registerScale: Number(event.target.value) })}><option value="85">Compact · 85%</option><option value="100">Standard · 100%</option><option value="115">Large · 115%</option><option value="125">Extra large · 125%</option></select></label>
+        <label><span>Customer display size</span><select value={draft.displayScale} onChange={(event) => setDraft({ ...draft, displayScale: Number(event.target.value) })}><option value="85">Compact · 85%</option><option value="100">Standard · 100%</option><option value="115">Large · 115%</option><option value="125">Extra large · 125%</option></select></label>
+      </div>
+    </div>
+    <div className="station-actions"><button className="primary-button small" type="submit">Save settings</button><a className="secondary-button" href={`/display?station=${draft.id}`} target="_blank" rel="noreferrer"><MonitorUp size={16} /> Preview display <ExternalLink size={13} /></a></div>
+  </form>;
 }
 
 function StationsSettings({ state, mutate, notify }: { state: AppState; mutate: Mutate; notify: (message: string, kind?: "good" | "bad") => void }) {
-  return <div className="settings-stack"><section className="settings-card panel"><div className="settings-card-heading"><div><span className="eyebrow">Registers</span><h2>POS stations</h2><p>Choose which payments and customer displays each register uses.</p></div></div><div className="station-settings">{state.stations.map((station) => <StationEditor station={station} mutate={mutate} notify={notify} key={station.id} />)}</div></section></div>;
+  return <div className="settings-stack"><section className="settings-card panel"><div className="settings-card-heading"><div><span className="eyebrow">Registers</span><h2>POS stations & screen sizing</h2><p>Configure payments and independently size each cashier and customer screen.</p></div></div><div className="station-settings">{state.stations.map((station) => <StationEditor station={station} mutate={mutate} notify={notify} key={station.id} />)}</div></section></div>;
 }
 
 function ZelleSettings({ state, mutate, notify }: { state: AppState; mutate: Mutate; notify: (message: string, kind?: "good" | "bad") => void }) {
@@ -436,8 +553,8 @@ function ZelleSettings({ state, mutate, notify }: { state: AppState; mutate: Mut
 }
 
 function ManageView({ state, mutate, notify }: { state: AppState; mutate: Mutate; notify: (message: string, kind?: "good" | "bad") => void }) {
-  const [section, setSection] = useState<"event" | "products" | "stations" | "zelle">("event");
-  return <div className="page-stack"><div className="page-title-row"><div><span className="eyebrow">No code required</span><h1>Manage LLPOS</h1><p>Set up next year’s menu, schedule, registers, media, and payment accounts.</p></div></div><div className="manage-tabs"><button className={section === "event" ? "active" : ""} onClick={() => setSection("event")}><LayoutDashboard size={17} /> Event & days</button><button className={section === "products" ? "active" : ""} onClick={() => setSection("products")}><ShoppingBag size={17} /> Products</button><button className={section === "stations" ? "active" : ""} onClick={() => setSection("stations")}><SlidersHorizontal size={17} /> Registers</button><button className={section === "zelle" ? "active" : ""} onClick={() => setSection("zelle")}><Zap size={17} /> Zelle & QR</button></div>{section === "event" && <EventSettings state={state} mutate={mutate} notify={notify} />}{section === "products" && <ProductsSettings state={state} mutate={mutate} notify={notify} />}{section === "stations" && <StationsSettings state={state} mutate={mutate} notify={notify} />}{section === "zelle" && <ZelleSettings state={state} mutate={mutate} notify={notify} />}</div>;
+  const [section, setSection] = useState<"event" | "tickets" | "products" | "stations" | "zelle">("event");
+  return <div className="page-stack"><div className="page-title-row"><div><span className="eyebrow">No code required</span><h1>Manage SMPOS</h1><p>Set up next year’s menu, tickets, schedule, registers, displays, and payment accounts.</p></div></div><div className="manage-tabs"><button className={section === "event" ? "active" : ""} onClick={() => setSection("event")}><LayoutDashboard size={17} /> Event & days</button><button className={section === "tickets" ? "active" : ""} onClick={() => setSection("tickets")}><Ticket size={17} /> Ticket Types</button><button className={section === "products" ? "active" : ""} onClick={() => setSection("products")}><ShoppingBag size={17} /> Products</button><button className={section === "stations" ? "active" : ""} onClick={() => setSection("stations")}><SlidersHorizontal size={17} /> Registers & Displays</button><button className={section === "zelle" ? "active" : ""} onClick={() => setSection("zelle")}><Zap size={17} /> Zelle & QR</button></div>{section === "event" && <EventSettings state={state} mutate={mutate} notify={notify} />}{section === "tickets" && <TicketSettings state={state} mutate={mutate} notify={notify} />}{section === "products" && <ProductsSettings state={state} mutate={mutate} notify={notify} />}{section === "stations" && <StationsSettings state={state} mutate={mutate} notify={notify} />}{section === "zelle" && <ZelleSettings state={state} mutate={mutate} notify={notify} />}</div>;
 }
 
 export default function LlposApp() {
@@ -447,32 +564,34 @@ export default function LlposApp() {
   const [dayId, setDayId] = useState(() => typeof window === "undefined" ? "FRI" : localStorage.getItem("llpos-day") || "FRI");
   const [toast, setToast] = useState<{ message: string; kind: "good" | "bad" } | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== "undefined" && localStorage.getItem("llpos-sidebar-collapsed") === "true");
 
   useEffect(() => {
     if ("serviceWorker" in navigator) void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
   }, []);
   useEffect(() => { localStorage.setItem("llpos-station", stationId); }, [stationId]);
   useEffect(() => { localStorage.setItem("llpos-day", dayId); }, [dayId]);
+  useEffect(() => { localStorage.setItem("llpos-sidebar-collapsed", String(sidebarCollapsed)); }, [sidebarCollapsed]);
 
   const notify = (message: string, kind: "good" | "bad" = "good") => setToast({ message, kind });
   if (loading && !state) return <SkeletonApp />;
-  if (!state) return <main className="fatal-state"><TriangleAlert /><h1>LLPOS could not open</h1><p>{error}</p><button className="primary-button" onClick={() => void refresh()}>Try again</button></main>;
+  if (!state) return <main className="fatal-state"><TriangleAlert /><h1>SMPOS could not open</h1><p>{error}</p><button className="primary-button" onClick={() => void refresh()}>Try again</button></main>;
   const station = state.stations.find((item) => item.id === stationId) || state.stations[0];
   const activeDays = state.days.filter((day) => day.active).sort((a, b) => a.sortOrder - b.sortOrder);
   if (!activeDays.some((day) => day.id === dayId) && activeDays[0]) setTimeout(() => setDayId(activeDays[0].id), 0);
 
   const selectView = (next: View) => { setView(next); setNavOpen(false); window.scrollTo({ top: 0, behavior: "smooth" }); };
-  return <div className="app-shell" style={{ "--brand": state.event.primaryColor } as CSSProperties}>
+  return <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`} style={{ "--brand": state.event.primaryColor } as CSSProperties}>
     <aside className={`app-sidebar ${navOpen ? "open" : ""}`}>
-      <div className="brand-lockup"><div className="brand-mark">AK</div><div><strong>LLPOS</strong><span>{state.event.year} Edition</span></div><button className="mobile-close" onClick={() => setNavOpen(false)}><X /></button></div>
+      <div className="brand-lockup"><img className="brand-logo sidebar-white-logo" src={state.event.sidebarLogoUrl} alt="AK Ghor" /><div className="brand-copy"><strong>SMPOS</strong><span>{state.event.year} Edition</span></div><button className="sidebar-collapse" onClick={() => setSidebarCollapsed((value) => !value)} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>{sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button><button className="mobile-close" onClick={() => setNavOpen(false)} aria-label="Close navigation"><X /></button></div>
       <nav>{NAV.map(({ id, label, icon: Icon }) => <button key={id} className={view === id ? "active" : ""} onClick={() => selectView(id)}><Icon size={19} /><span>{label}</span>{id === "zelle" && state.orders.some((order) => order.paymentMethod === "Zelle" && order.status !== "void" && order.paymentStatus !== "received") && <b className="nav-alert" />}</button>)}</nav>
-      <div className="sidebar-footer"><div className={`connection-card ${online ? "online" : "offline"}`}>{online ? <Wifi size={17} /> : <WifiOff size={17} />}<div><strong>{online ? "Live & synced" : "Working offline"}</strong><span>{outboxCount ? `${outboxCount} order${outboxCount === 1 ? "" : "s"} queued` : "Cloud backup active"}</span></div></div><span className="version-label">LLPOS · First full build</span></div>
+      <div className="sidebar-footer"><div className={`connection-card ${online ? "online" : "offline"}`}>{online ? <Wifi size={17} /> : <WifiOff size={17} />}<div><strong>{online ? "Live & synced" : "Working offline"}</strong><span>{outboxCount ? `${outboxCount} order${outboxCount === 1 ? "" : "s"} queued` : "Cloud backup active"}</span></div></div><span className="version-label">SMPOS · Festival edition</span></div>
     </aside>
     {navOpen && <button className="nav-scrim" onClick={() => setNavOpen(false)} aria-label="Close navigation" />}
     <div className="app-main">
-      <header className="topbar"><button className="mobile-menu" onClick={() => setNavOpen(true)}><span /><span /><span /></button><div className="topbar-title"><span>{state.event.name}</span><strong>{NAV.find((item) => item.id === view)?.label}</strong></div><div className="topbar-controls"><label className="top-select"><span>Day</span><select value={dayId} onChange={(event) => setDayId(event.target.value)}>{activeDays.map((day) => <option value={day.id} key={day.id}>{day.label}</option>)}</select><ChevronDown size={14} /></label><label className="top-select station-select"><span>Register</span><select value={station.id} onChange={(event) => setStationId(event.target.value)}>{state.stations.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.id} · {item.name}</option>)}</select><ChevronDown size={14} /></label><a className="display-button" href={`/display?station=${station.id}`} target="_blank" rel="noreferrer"><MonitorUp size={17} /><span>Customer display</span></a><button className="fullscreen-button" aria-label="Enter full screen" onClick={() => void document.documentElement.requestFullscreen?.()}><Fullscreen size={18} /></button></div></header>
+      <header className="topbar"><button className="mobile-menu" aria-label="Open navigation" onClick={() => setNavOpen(true)}><span /><span /><span /></button><img className="mobile-brand-logo" src={state.event.logoUrl} alt="AK Ghor" /><div className="topbar-title"><span>{state.event.name}</span><strong>{NAV.find((item) => item.id === view)?.label}</strong></div><div className="topbar-controls"><label className="top-select"><span>Day</span><select value={dayId} onChange={(event) => setDayId(event.target.value)}>{activeDays.map((day) => <option value={day.id} key={day.id}>{day.label}</option>)}</select><ChevronDown size={14} /></label><label className="top-select station-select"><span>Register</span><select value={station.id} onChange={(event) => setStationId(event.target.value)}>{state.stations.filter((item) => item.active).map((item) => <option value={item.id} key={item.id}>{item.id} · {item.name}</option>)}</select><ChevronDown size={14} /></label><a className="display-button" href={`/display?station=${station.id}`} target="_blank" rel="noreferrer"><MonitorUp size={17} /><span>Customer display</span></a><button className="fullscreen-button" aria-label="Enter full screen" onClick={() => void document.documentElement.requestFullscreen?.()}><Fullscreen size={18} /></button></div></header>
       {!online && <div className="offline-banner"><WifiOff size={15} /><span>Connection lost. New orders can be saved to this device and will sync automatically.</span>{outboxCount > 0 && <strong>{outboxCount} queued</strong>}</div>}
-      <main className="content-area">
+      <main className="content-area" style={{ "--register-zoom": String((station.registerScale || 100) / 100), "--register-width": `${10000 / (station.registerScale || 100)}%` } as CSSProperties}>
         {view === "sell" && <SellView key={`${station.id}-${dayId}`} state={state} station={station} dayId={dayId} mutate={mutate} queueOrder={queueOrder} notify={notify} />}
         {view === "orders" && <OrdersView state={state} mutate={mutate} notify={notify} />}
         {view === "inventory" && <InventoryView state={state} dayId={dayId} mutate={mutate} notify={notify} />}

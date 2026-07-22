@@ -1,6 +1,6 @@
 {
-  "name": "LLPOS · AK Ghor",
-  "short_name": "LLPOS",
+  "name": "SMPOS · AK Ghor",
+  "short_name": "SMPOS",
   "description": "Festival stall point of sale and customer display",
   "start_url": "/",
   "display": "standalone",

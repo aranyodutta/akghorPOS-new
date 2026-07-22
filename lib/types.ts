@@ -2,7 +2,7 @@ export type DayId = string;
 export type StationId = string;
 export type ProductId = string;
 
-export type TicketColor = "purple" | "red" | "green" | "blue" | "none";
+export type TicketColor = string;
 export type PaymentMethod = "Cash" | "Zelle";
 export type PaymentStatus = "received" | "waiting" | "review" | "overdue" | "missing";
 
@@ -21,6 +21,8 @@ export interface EventConfig {
   currency: string;
   activeDayId: DayId;
   brandName: string;
+  logoUrl: string;
+  sidebarLogoUrl: string;
   tagline: string;
   primaryColor: string;
   displayMediaUrl: string;
@@ -41,6 +43,13 @@ export interface Product {
   accent: string;
 }
 
+export interface TicketType {
+  id: string;
+  name: string;
+  color: string;
+  sortOrder: number;
+}
+
 export interface Station {
   id: StationId;
   name: string;
@@ -49,6 +58,8 @@ export interface Station {
   acceptsZelle: boolean;
   displayEnabled: boolean;
   compactMode: boolean;
+  registerScale: number;
+  displayScale: number;
 }
 
 export interface InventoryRecord {
@@ -80,6 +91,8 @@ export interface Order {
   items: OrderItem[];
   subtotalCents: number;
   totalCents: number;
+  zelleFeeCents?: number;
+  zelleAccountId?: string | null;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
   status: "open" | "void";
@@ -95,6 +108,7 @@ export interface DisplayState {
   items: OrderItem[];
   subtotalCents: number;
   totalCents: number;
+  zelleFeeCents?: number;
   orderId: string | null;
   orderNumber: number | null;
   paymentMethod: PaymentMethod | null;
@@ -112,6 +126,20 @@ export interface ZelleAccount {
   sortOrder: number;
 }
 
+export interface ZelleSwitchLogEntry {
+  id: string;
+  fromAccountId: string | null;
+  toAccountId: string;
+  createdAt: number;
+}
+
+export interface ZelleSettings {
+  currentAccountId: string;
+  processingFeeEnabled: boolean;
+  processingFeeCents: number;
+  switchLog: ZelleSwitchLogEntry[];
+}
+
 export interface InventoryAdjustment {
   id: string;
   dayId: DayId;
@@ -127,11 +155,13 @@ export interface AppState {
   event: EventConfig;
   days: DayConfig[];
   products: Product[];
+  ticketTypes: TicketType[];
   stations: Station[];
   inventory: InventoryRecord[];
   orders: Order[];
   displays: Record<StationId, DisplayState>;
   zelleAccounts: ZelleAccount[];
+  zelleSettings: ZelleSettings;
   adjustments: InventoryAdjustment[];
   counters: {
     global: number;
@@ -145,8 +175,14 @@ export type StateAction =
   | { type: "UPSERT_DAY"; payload: DayConfig }
   | { type: "UPSERT_PRODUCT"; payload: Product }
   | { type: "ARCHIVE_PRODUCT"; payload: { productId: ProductId } }
+  | { type: "DELETE_PRODUCT"; payload: { productId: ProductId } }
+  | { type: "UPSERT_TICKET_TYPE"; payload: TicketType }
+  | { type: "DELETE_TICKET_TYPE"; payload: { ticketTypeId: string } }
   | { type: "UPSERT_STATION"; payload: Station }
   | { type: "UPSERT_ZELLE_ACCOUNT"; payload: ZelleAccount }
+  | { type: "SWITCH_ZELLE_ACCOUNT"; payload: { accountId: string } }
+  | { type: "SAVE_ZELLE_FEE"; payload: { enabled: boolean; amountCents: number } }
+  | { type: "CLEAR_ZELLE_SWITCH_LOG"; payload?: Record<string, never> }
   | { type: "SET_INVENTORY"; payload: { dayId: DayId; productId: ProductId; initial: number; current: number; track: boolean } }
   | { type: "ADJUST_INVENTORY"; payload: { dayId: DayId; productId: ProductId; delta: number; reason: InventoryAdjustment["reason"] } }
   | { type: "SYNC_DISPLAY_CART"; payload: { stationId: StationId; dayId: DayId; items: Array<{ productId: ProductId; quantity: number }> } }
@@ -161,4 +197,3 @@ export interface MutationResult {
   orderNumber?: number;
   duplicate?: boolean;
 }
-
