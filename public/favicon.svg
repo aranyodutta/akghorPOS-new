@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="80" y1="48" x2="440" y2="466" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#c63056"/>
+      <stop offset="1" stop-color="#731329"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#g)" d="M84 36h344c27 0 48 21 48 48v344c0 27-21 48-48 48H150c-63 0-114-51-114-114V84c0-27 21-48 48-48Z"/>
+  <path fill="none" stroke="#f8dfad" stroke-opacity=".3" stroke-width="8" d="M104 66h304c21 0 38 17 38 38v304c0 21-17 38-38 38H157c-50 0-91-41-91-91V104c0-21 17-38 38-38Z"/>
+  <text x="256" y="306" fill="#fff2d6" font-family="Georgia,serif" font-size="166" font-weight="700" text-anchor="middle">AK</text>
+</svg>
